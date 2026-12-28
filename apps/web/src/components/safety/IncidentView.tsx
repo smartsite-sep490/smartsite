@@ -1,4 +1,4 @@
-import { SafetyInboxContext } from '../safety-episodes/safety-inbox-context';
+import { SafetyInboxContext, SafetyInboxScopeContext } from '../safety-episodes/safety-inbox-context';
 import { refreshSafetyInbox } from '../safety-episodes/refresh-safety-inbox';
 import { incidentDraft } from './incident-draft';
 import { useIncidentWorkers } from './use-incident-workers';
@@ -159,6 +159,8 @@ export function IncidentView(p: IncidentViewProps) {
   const cache = useQueryClient();
 
   const inbox = useContext(SafetyInboxContext);
+  const workspaceScope = useContext(SafetyInboxScopeContext);
+  const inboxScope = inbox?.scope ?? workspaceScope ?? p.scope;
   const safety = hasRole(p, 'SAFETY_OFFICER'),
     representative = hasRole(p, 'CONTRACTOR_REPRESENTATIVE');
   const [resultFile, setResultFile] = useState<File>();
@@ -200,14 +202,15 @@ export function IncidentView(p: IncidentViewProps) {
       setMobileDetail(true);
     }
   }
-  const mutation = useWorkflowCommand<IncidentDetailResponse>(p, (id) => {
+  const finish = (id: string) => {
     setSelected(id);
     setMobileDetail(true);
     setEditor(undefined);
     setResultFile(undefined);
     setInitialFile(undefined);
     p.onSourceConsumed?.();
-  });
+  };
+  const mutation = useWorkflowCommand<IncidentDetailResponse>(p, finish);
   const list = useQuery({
     queryKey: [
       'safety-workflow',
@@ -294,7 +297,19 @@ export function IncidentView(p: IncidentViewProps) {
               setEditor({ op: 'submit', actionId });
             },
           }
-        : {}),
+        : op === 'link' || op === 'review' || op === 'reopen'
+          ? {
+              onCommitted: (resource: IncidentDetailResponse) => {
+                finish(resource.id);
+                if (
+                  op === 'link' ||
+                  (resource.alerts.length > 0 &&
+                    (op === 'reopen' || resource.status === 'CLOSED'))
+                )
+                  void refreshSafetyInbox(cache, inboxScope);
+              },
+            }
+          : {}),
       run: (commandId, signal) =>
         p.client.incidentCommand(
           p.token,
@@ -598,7 +613,14 @@ export function IncidentView(p: IncidentViewProps) {
                         {tr('common.responsibility')} ·{' '}
                         {current.contractorName ?? tr('common.contractor_unavailable')}
                       </summary>
-                      <p>{current.responsibilityReason}</p>
+                      {current.responsibilityReason && (
+                        <p className="whitespace-pre-wrap">{current.responsibilityReason}</p>
+                      )}
+                      {current.responsibilityConfirmedAt && (
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          {tr('common.confirmed')} {date(current.responsibilityConfirmedAt)}
+                        </p>
+                      )}
                       <p>
                         {tr('common.reported_by_value', {
                           value1: current.reportedByName ?? tr('common.account_unavailable'),
@@ -613,10 +635,19 @@ export function IncidentView(p: IncidentViewProps) {
                       })}
                     </p>
                   )}
-                  {contractorAlert && !!current.workers?.length && (
+                  {contractorAlert && (
                     <p className="text-sm">
-                      {tr('incidentCreate.workers')} ·{' '}
-                      {current.workers.map((w) => w.displayName + ' · ' + w.externalId).join(', ')}
+                      {current.workerIds?.length
+                        ? current.workers?.length
+                          ? tr('incidentCreate.workers') +
+                            ' · ' +
+                            current.workers
+                              .map((w) => w.displayName + ' · ' + w.externalId)
+                              .join(', ')
+                          : tr('common.worker_references_unavailable')
+                        : tr(
+                            'incident_view.worker_identity_unknown_the_contractor_can_handle_the_case_after_safety_confirms_r',
+                          )}
                     </p>
                   )}
                   {current.zoneId && (
@@ -958,7 +989,7 @@ export function IncidentView(p: IncidentViewProps) {
                       setEditor(undefined);
                       setResultFile(undefined);
                       setInitialFile(undefined);
-                      if (linkedCreate) void refreshSafetyInbox(cache, inbox?.scope ?? p.scope);
+                      if (linkedCreate) void refreshSafetyInbox(cache, inboxScope);
                       p.onSourceConsumed?.(resource.id);
                     },
                     onConflict: () => {
@@ -1069,9 +1100,7 @@ export function IncidentView(p: IncidentViewProps) {
                   {linkedCreate && (
                     <h3 className="font-semibold">{tr('incidentCreate.details')}</h3>
                   )}
-                  {(!linkedCreate ||
-                    (occurrence.alerts.length === createAlertIds.length &&
-                      !occurrence.sourcesUnavailable)) && (
+                  {(!linkedCreate || occurrence.alerts.length === createAlertIds.length) && (
                     <>
                       <Field
                         name="title"
@@ -1089,7 +1118,7 @@ export function IncidentView(p: IncidentViewProps) {
                               </li>
                             ))}
                           </ul>
-                          {!!pendingReviews.length && (
+                          {!occurrence.sourcesUnavailable && !!pendingReviews.length && (
                             <p className="text-sm">{tr('incidentCreate.pending')}</p>
                           )}
                         </div>

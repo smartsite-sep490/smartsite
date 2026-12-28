@@ -10,7 +10,7 @@ import { resolveSafetyIncidentsMode } from '../safety/safety-operations-navigati
 import { Card } from '../ui';
 import { SafetyEpisodeInbox as Inbox } from './SafetyEpisodeInbox';
 import { FramePpeInbox } from '../../FramePpeInbox';
-import { SafetyInboxContext, type InboxAlertStatus } from './safety-inbox-context';
+import { SafetyInboxContext, SafetyInboxScopeContext, type InboxAlertStatus } from './safety-inbox-context';
 import { MAX_MULTI_ALERT_IDS } from './tracked-episode-finding-link';
 import {
   matchCanonicalId,
@@ -278,7 +278,9 @@ export function SafetyEpisodeWorkspace({ session, children, ...props }: Props) {
         >
           <div className={groupedDetail ? 'min-w-0 space-y-2.5' : 'contents'}>{topSlot}</div>
           <div className={groupedDetail ? 'min-w-0 max-xl:order-first' : 'contents'}>
-            {inbox || renderChildren ? children : null}
+            <SafetyInboxScopeContext.Provider value={credential.nonce}>
+              {inbox || renderChildren ? children : null}
+            </SafetyInboxScopeContext.Provider>
           </div>
         </div>
       </div>

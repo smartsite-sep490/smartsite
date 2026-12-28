@@ -2,11 +2,13 @@
 import { BlobImage, ConfirmedAlerts, ResultFields, Assignee, Dialog } from './SafetyWorkflowUi';
 
 import { SafetyAlertsView } from '../alerts/SafetyAlertsView';
+import { SafetyInboxScopeContext } from '../safety-episodes/safety-inbox-context';
 
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { IncidentView } from './IncidentView';
+import { date } from './safety-workflow';
 import { ApiError, SmartSiteManagementClient } from '@smartsite/api-client';
 beforeEach(() => {
   vi.spyOn(SmartSiteManagementClient.prototype, 'safetyServerTime').mockResolvedValue({
@@ -1146,5 +1148,335 @@ it.each([
       expect.objectContaining({ contractorId: 'contractor-b' }),
       expect.anything(),
     );
+  },
+);
+
+it('keeps typed title and notes mounted when a 409 marks pending handover sources unavailable', async () => {
+  const user = setupAlertIncident(null);
+  let conflicted = false;
+  vi.spyOn(props.client, 'getSafetyAlert').mockImplementation(async () => ({
+    id: 'alert-a',
+    siteId: 'site',
+    zoneId: null,
+    incidentId: null,
+    candidateWorkerId: null,
+    alertType: 'PPE_VIOLATION',
+    candidateSubtype: 'PPE_HARD_HAT_MISSING',
+    status: conflicted ? 'CLOSED' : 'PENDING_REVIEW',
+    firstDetectedAt: '2026-10-02T01:02:03Z',
+    lastDetectedAt: '2026-10-02T02:03:04.567Z',
+    detectionCount: 1,
+    revision: conflicted ? 1 : 0,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    detections: [],
+    detectionsTotal: 0,
+    reviews: [],
+    reviewsTotal: 0,
+  }));
+  vi.spyOn(props.client, 'getAlertWorkContext').mockResolvedValue({
+    capturedAt: timestamp,
+    identity: 'UNKNOWN',
+    workers: [],
+    relatedTeams: [],
+    zoneName: null,
+    cameraName: null,
+    warning: '',
+  });
+  vi.spyOn(props.client, 'listIncidentWorkers').mockResolvedValue({ items: [], total: 0 });
+  vi.spyOn(props.client, 'listSafetyAssignees').mockResolvedValue({
+    items: [{ id: 'rep', displayName: 'Representative A' }],
+    total: 1,
+  });
+  vi.spyOn(props.client, 'createIncident').mockImplementation(async () => {
+    conflicted = true;
+    throw new ApiError('http', 'Conflict', 409);
+  });
+  mount(<IncidentView {...props} user={user} initialAlertId="alert-a" />);
+  const form = within(screen.getByRole('dialog'));
+  await form.findByRole('option', { name: 'Contractor A' });
+  const titleInput = await form.findByLabelText('Title');
+  const notesInput = form.getByLabelText('Additional notes (optional)');
+  fireEvent.change(titleInput, { target: { value: 'Custom crane helmet title' } });
+  fireEvent.change(notesInput, { target: { value: 'Spoke with foreman on deck 2' } });
+  fireEvent.change(form.getByLabelText('Responsible contractor'), {
+    target: { value: 'contractor' },
+  });
+  await form.findByRole('option', { name: 'Representative A' });
+  fireEvent.change(form.getByLabelText('Assignee'), { target: { value: 'rep' } });
+  fireEvent.change(form.getByLabelText('Basis for confirming contractor responsibility'), {
+    target: { value: 'Confirmed on site' },
+  });
+  fireEvent.change(form.getByLabelText('Handling request'), {
+    target: { value: 'Provide helmet' },
+  });
+  fireEvent.click(form.getByRole('button', { name: 'Create incident' }));
+  expect(await form.findByTestId('incident-sources-changed')).toBeTruthy();
+  expect(form.getByLabelText('Title')).toHaveProperty('value', 'Custom crane helmet title');
+  expect(form.getByLabelText('Additional notes (optional)')).toHaveProperty(
+    'value',
+    'Spoke with foreman on deck 2',
+  );
+  expect(
+    (form.getByRole('button', { name: 'Create incident' }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+  expect(
+    form.queryByText(
+      /pending finding.*will be confirmed when you create the incident and assign corrective work/i,
+    ),
+  ).toBeNull();
+});
+
+it('invalidates the Safety bell and scoped inbox when closing or reopening an alert-backed incident', async () => {
+  const user = {
+    ...props.user,
+    id: 'safety',
+    roleAssignments: [{ role: 'SAFETY_OFFICER' as const, siteId: 'site' }],
+  };
+  const baseAlert = {
+    id: 'alert-a',
+    siteId: 'site',
+    zoneId: null,
+    incidentId: 'incident',
+    candidateWorkerId: null,
+    alertType: 'PPE_VIOLATION' as const,
+    candidateSubtype: 'PPE_HARD_HAT_MISSING',
+    status: 'CONFIRMED' as const,
+    firstDetectedAt: timestamp,
+    lastDetectedAt: timestamp,
+    detectionCount: 1,
+    revision: 1,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+  const submittedIncident = {
+    id: 'incident',
+    siteId: 'site',
+    zoneId: null,
+    contractorId: 'contractor',
+    contractorName: 'Contractor A',
+    responsibilityReason: 'Confirmed',
+    responsibilityConfirmedBy: 'safety',
+    responsibilityConfirmedAt: timestamp,
+    workerIds: [],
+    reportedBy: 'safety',
+    reportedByName: 'Safety A',
+    closedBy: null,
+    closedAt: null,
+    title: 'Alert incident',
+    description: 'Missing helmet',
+    severity: 'HIGH' as const,
+    status: 'IN_PROGRESS' as const,
+    occurredAt: timestamp,
+    version: 3,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    alerts: [baseAlert],
+    actions: [
+      {
+        id: 'action',
+        incidentId: 'incident',
+        assignedTo: 'security',
+        assignedBy: 'safety',
+        description: 'Provide helmet',
+        dueAt: null,
+        status: 'SUBMITTED' as const,
+        version: 3,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        submissions: [
+          {
+            id: 'submission',
+            correctiveActionId: 'action',
+            submittedBy: 'security',
+            resultDescription: 'Helmet provided',
+            submittedAt: timestamp,
+            status: 'PENDING' as const,
+            evidence: null,
+            reviewedBy: null,
+            reviewedAt: null,
+            reviewNote: null,
+          },
+        ],
+      },
+    ],
+    audit: [],
+  };
+  const closedIncident = {
+    ...submittedIncident,
+    status: 'CLOSED' as const,
+    closedBy: 'safety',
+    closedAt: timestamp,
+    version: 4,
+    alerts: [{ ...baseAlert, status: 'CLOSED' as const, revision: 2 }],
+    actions: [
+      {
+        ...submittedIncident.actions[0]!,
+        status: 'CLOSED' as const,
+        version: 4,
+      },
+    ],
+  };
+  const reopenedIncident = {
+    ...closedIncident,
+    status: 'REOPENED' as const,
+    closedBy: null,
+    closedAt: null,
+    version: 5,
+    alerts: [{ ...baseAlert, status: 'CONFIRMED' as const, revision: 3 }],
+  };
+  let serverIncident: typeof submittedIncident | typeof closedIncident | typeof reopenedIncident =
+    submittedIncident;
+  vi.spyOn(props.client, 'listIncidents').mockResolvedValue({ items: [], total: 0 });
+  vi.spyOn(props.client, 'getIncident').mockImplementation(async () => serverIncident);
+  vi.spyOn(props.client, 'listSafetyAssignees').mockResolvedValue({
+    items: [{ id: 'security', displayName: 'Representative A' }],
+    total: 1,
+  });
+  vi.spyOn(props.client, 'incidentCommand').mockImplementation(
+    async (_token, _site, _id, op) => {
+      serverIncident = op === 'review' ? closedIncident : reopenedIncident;
+      return { resource: serverIncident, replayed: false };
+    },
+  );
+  // The incident route has no active inbox panel.
+  const { cache } = mount(
+    <SafetyInboxScopeContext.Provider value="ws-inbox-scope">
+      <IncidentView
+        {...props}
+        scope="ops-scope"
+        user={user}
+        initialIncidentId="incident"
+        initialActionId="action"
+      />
+    </SafetyInboxScopeContext.Provider>,
+  );
+  const seed = () => {
+    cache.setQueryData(['notification-bell-ppe-inbox', 'current'], { items: [] });
+    cache.setQueryData(['frame-ppe-inbox', 'ws-inbox-scope'], { items: [] });
+    cache.setQueryData(['frame-ppe-inbox', 'other-scope'], { items: [] });
+  };
+  seed();
+  fireEvent.click(await screen.findByRole('button', { name: 'Approve result' }));
+  let dialog = within(screen.getByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText('Review decision'), {
+    target: { value: 'APPROVED' },
+  });
+  fireEvent.change(dialog.getByLabelText('Recording note'), {
+    target: { value: 'Verified helmet on site' },
+  });
+  fireEvent.click(dialog.getByRole('button', { name: 'Record handling outcome' }));
+  await waitFor(() =>
+    expect(cache.getQueryState(['notification-bell-ppe-inbox', 'current'])?.isInvalidated).toBe(
+      true,
+    ),
+  );
+  expect(cache.getQueryState(['frame-ppe-inbox', 'ws-inbox-scope'])?.isInvalidated).toBe(true);
+  expect(cache.getQueryState(['frame-ppe-inbox', 'other-scope'])?.isInvalidated).toBe(false);
+
+  seed();
+  fireEvent.click(screen.getByRole('tab', { name: 'Summary' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Reopen incident' }));
+  dialog = within(screen.getByRole('dialog'));
+  await dialog.findByRole('option', { name: 'Representative A' });
+  fireEvent.change(dialog.getByLabelText('Assignee'), { target: { value: 'security' } });
+  fireEvent.change(dialog.getByLabelText('Handling request'), {
+    target: { value: 'Recheck PPE compliance' },
+  });
+  fireEvent.change(dialog.getByLabelText('Reopening reason'), {
+    target: { value: 'Recurrence reported' },
+  });
+  fireEvent.click(dialog.getByRole('button', { name: 'Reopen incident' }));
+  await waitFor(() =>
+    expect(cache.getQueryState(['notification-bell-ppe-inbox', 'current'])?.isInvalidated).toBe(
+      true,
+    ),
+  );
+  expect(cache.getQueryState(['frame-ppe-inbox', 'ws-inbox-scope'])?.isInvalidated).toBe(true);
+  expect(cache.getQueryState(['frame-ppe-inbox', 'other-scope'])?.isInvalidated).toBe(false);
+});
+
+it.each([
+  ['unavailable worker references', ['w-1'], [], null, 'Worker references unavailable'],
+  ['unknown worker identity', [], [], 'Line 1\nLine 2', /Worker identity unknown/],
+] as const)(
+  'shows worker warnings, confirmed timestamp, and formatted reason on contractor alert incidents without exposing Safety controls (%s)',
+  async (_label, workerIds, workers, responsibilityReason, expectedWarning) => {
+    const incident = {
+      id: 'incident',
+      siteId: 'site',
+      zoneId: null,
+      contractorId: 'contractor',
+      contractorName: 'Contractor A',
+      responsibilityReason,
+      responsibilityConfirmedBy: 'safety',
+      responsibilityConfirmedAt: timestamp,
+      workerIds: [...workerIds],
+      workers: [...workers],
+      reportedBy: 'safety',
+      reportedByName: 'Safety A',
+      closedBy: null,
+      closedAt: null,
+      title: 'Alert incident',
+      description: 'Missing helmet',
+      severity: 'HIGH' as const,
+      status: 'IN_PROGRESS' as const,
+      occurredAt: timestamp,
+      version: 2,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      alerts: [
+        {
+          id: 'alert-a',
+          siteId: 'site',
+          zoneId: null,
+          incidentId: 'incident',
+          candidateWorkerId: null,
+          alertType: 'PPE_VIOLATION' as const,
+          candidateSubtype: 'PPE_HARD_HAT_MISSING',
+          status: 'CONFIRMED' as const,
+          firstDetectedAt: timestamp,
+          lastDetectedAt: timestamp,
+          detectionCount: 1,
+          revision: 1,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+      ],
+      actions: [
+        {
+          id: 'action',
+          incidentId: 'incident',
+          assignedTo: 'security',
+          assignedBy: 'safety',
+          description: 'Provide helmet',
+          dueAt: null,
+          status: 'ASSIGNED' as const,
+          version: 1,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          submissions: [],
+        },
+      ],
+      audit: [],
+    };
+    vi.spyOn(props.client, 'listIncidents').mockResolvedValue({ items: [incident], total: 1 });
+    vi.spyOn(props.client, 'getIncident').mockResolvedValue(incident);
+    mount(<IncidentView {...props} initialIncidentId="incident" />);
+    expect(await screen.findByText(expectedWarning)).toBeTruthy();
+    const details = document.querySelector('details');
+    expect(details).not.toBeNull();
+    expect(details?.textContent).toContain(`Confirmed ${date(timestamp)}`);
+    const paragraphs = Array.from(details?.querySelectorAll('p') ?? []);
+    if (responsibilityReason) {
+      const reasonEl = paragraphs.find((p) => p.textContent === responsibilityReason);
+      expect(reasonEl?.className).toContain('whitespace-pre-wrap');
+    } else {
+      expect(paragraphs.some((p) => (p.textContent ?? '').trim() === '')).toBe(false);
+    }
+    expect(screen.queryByRole('tab', { name: 'Summary' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Confirm responsibility' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Correct responsibility' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Create incident' })).toBeNull();
   },
 );

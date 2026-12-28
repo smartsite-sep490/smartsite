@@ -33,8 +33,18 @@ export interface SubjectFindings {
 
 type Decision = SafetyEpisodeReviewCommand['decisions'][number];
 type DraftDecision = Omit<Decision, 'commandId'>;
-const canSelect = (f: SubjectFindingItem) =>
-  f.incidentId === null && (f.status === 'PENDING_REVIEW' || f.status === 'CONFIRMED');
+type DraftItem = {
+  decision: DraftDecision;
+  alertKey: string;
+  isPpe: boolean;
+  isZone: boolean;
+};
+const isPpeFinding = (f: SubjectFindingItem) =>
+  f.alertType === 'PPE_VIOLATION' ||
+  (!f.alertType && canonicalSubtype(f.candidateSubtype).startsWith('PPE_'));
+const isZoneFinding = (f: SubjectFindingItem) =>
+  f.alertType === 'RESTRICTED_ZONE_INTRUSION' ||
+  (!f.alertType && canonicalSubtype(f.candidateSubtype).startsWith('ZONE_ENTRY_'));
 
 const primaryButton =
   'rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-700 disabled:opacity-50';
@@ -73,7 +83,7 @@ export function SafetyEpisodeReviewPanel({
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
   const queryClient = useQueryClient();
   const reasonId = useId();
-  const [draft, setDraft] = useState<DraftDecision[]>();
+  const [draft, setDraft] = useState<DraftItem[]>();
   const [outcome, setOutcome] = useState('');
   const [reason, setReason] = useState('');
   const [message, setMessage] = useState<'complete' | 'conflict' | 'error'>();
@@ -107,7 +117,9 @@ export function SafetyEpisodeReviewPanel({
       client.reviewSafetyEpisode(token, siteId, episodeId, command),
     onSuccess: async ({ findings: savedFindings }) => {
       await queryClient.cancelQueries({ queryKey: findingsKey, exact: true });
-      const results = new Map(savedFindings.map((finding) => [finding.alertId, finding]));
+      const results = new Map(
+        savedFindings.map((finding) => [finding.alertId.trim().toLowerCase(), finding]),
+      );
       queryClient.setQueryData<SubjectFindings>(
         findingsKey,
         (current) =>
@@ -115,7 +127,7 @@ export function SafetyEpisodeReviewPanel({
             ...current,
             findings: current.findings.map((finding) => ({
               ...finding,
-              ...results.get(finding.alertId),
+              ...results.get(finding.alertId.trim().toLowerCase()),
             })),
           },
       );
@@ -141,9 +153,59 @@ export function SafetyEpisodeReviewPanel({
     t('ppeNotifications.' + canonicalSubtype(finding.candidateSubtype), {
       defaultValue: localizedLabel(finding.candidateSubtype),
     });
-  const available = findings.filter(canSelect);
+  const normalizedFindings: { finding: SubjectFindingItem; key: string; selectable: boolean }[] =
+    [];
+  const seenByKey = new Map<string, number>();
+  let hasUnavailableLinkStatus = false;
+  let hasIncompleteFindingData = false;
+
+  for (let i = 0; i < findings.length; i += 1) {
+    const raw = findings[i]!;
+    const alertId = raw.alertId.trim();
+    const reviewableStatus = raw.status === 'PENDING_REVIEW' || raw.status === 'CONFIRMED';
+    if (!alertId) {
+      if (reviewableStatus) hasIncompleteFindingData = true;
+      normalizedFindings.push({ finding: raw, key: `invalid-${i}`, selectable: false });
+      continue;
+    }
+    const key = alertId.toLowerCase();
+    const existingIndex = seenByKey.get(key);
+    if (existingIndex !== undefined) {
+      const existing = normalizedFindings[existingIndex]!;
+      const same =
+        existing.finding.status === raw.status &&
+        existing.finding.alertRevision === raw.alertRevision &&
+        existing.finding.incidentId === raw.incidentId &&
+        existing.finding.alertType === raw.alertType &&
+        existing.finding.candidateSubtype === raw.candidateSubtype;
+      if (!same) {
+        existing.selectable = false;
+        if (
+          reviewableStatus ||
+          existing.finding.status === 'PENDING_REVIEW' ||
+          existing.finding.status === 'CONFIRMED'
+        ) {
+          hasIncompleteFindingData = true;
+        }
+      }
+      continue;
+    }
+    const finding = alertId === raw.alertId ? raw : { ...raw, alertId };
+    if (reviewableStatus && finding.incidentId === undefined) {
+      hasUnavailableLinkStatus = true;
+    }
+    const selectable = reviewableStatus && finding.incidentId === null;
+    seenByKey.set(key, normalizedFindings.length);
+    normalizedFindings.push({ finding, key, selectable });
+  }
+
+  const available = normalizedFindings
+    .filter((entry) => entry.selectable)
+    .map((entry) => entry.finding);
   const selected = available.filter((f) => !excludedIds.has(f.alertId.toLowerCase()));
   const selectedIds = selected.map((f) => f.alertId);
+  const selectedKeySet = new Set(selected.map((f) => f.alertId.toLowerCase()));
+  const draftKeySet = draft ? new Set(draft.map((item) => item.alertKey)) : null;
   const batchTooLarge = selected.length > MAX_SAFETY_EPISODE_REVIEW_DECISIONS;
   const canReview =
     selected.length > 0 &&
@@ -156,28 +218,54 @@ export function SafetyEpisodeReviewPanel({
       : null;
   const hasPending = selected.some((f) => f.status === 'PENDING_REVIEW');
   const hasConfirmed = selected.some((f) => f.status === 'CONFIRMED');
-  const onsite = draft?.[0]?.targetStatus === 'CLOSED';
-  const custom = !onsite || outcome === 'other';
+  const onsite = draft?.[0]?.decision.targetStatus === 'CLOSED';
+  const allowPpeOutcome = Boolean(draft?.length && draft.every((item) => item.isPpe));
+  const allowZoneOutcome = Boolean(draft?.length && draft.every((item) => item.isZone));
+  const activeOutcome =
+    outcome === 'reminded' ||
+    outcome === 'other' ||
+    (outcome === 'ppe' && allowPpeOutcome) ||
+    (outcome === 'zone' && allowZoneOutcome)
+      ? outcome
+      : '';
+  const custom = !onsite || activeOutcome === 'other';
   const trimmedReason = custom
     ? reason.trim()
-    : [outcome && tSafety('caseReview.' + outcome), reason.trim()].filter(Boolean).join(' — ');
+    : [activeOutcome && tSafety('caseReview.' + activeOutcome), reason.trim()]
+        .filter(Boolean)
+        .join(' — ');
   const readyToSave =
-    draft && (!onsite || outcome) && trimmedReason.length >= 5 && trimmedReason.length <= 1000;
+    Boolean(draft?.length) &&
+    (!onsite || Boolean(activeOutcome)) &&
+    trimmedReason.length >= 5 &&
+    trimmedReason.length <= 1000;
+  const showingMissingRevision = Boolean(
+    !draft && available.length > 0 && selected.length > 0 && !canReview && !batchTooLarge,
+  );
 
   function startReview(targetStatus: 'CLOSED' | 'DISMISSED') {
-    const decisions = selected.map((f) => ({
-      alertId: f.alertId,
-      expectedRevision: f.alertRevision!,
-      targetStatus,
+    if (busy || !canReview || (targetStatus === 'DISMISSED' && hasConfirmed)) return;
+    const items: DraftItem[] = selected.map((f) => ({
+      decision: {
+        alertId: f.alertId,
+        expectedRevision: f.alertRevision!,
+        targetStatus,
+      },
+      alertKey: f.alertId.toLowerCase(),
+      isPpe: isPpeFinding(f),
+      isZone: isZoneFinding(f),
     }));
     setMessage(undefined);
-    setDraft(decisions);
+    setOutcome('');
+    setReason('');
+    requestRef.current = null;
+    setDraft(items);
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft || !readyToSave || busy || sendingRef.current) return;
-    const decisions = draft;
+    const decisions = draft.map((item) => item.decision);
     const fingerprint = JSON.stringify([trimmedReason, decisions]);
     if (requestRef.current?.fingerprint !== fingerprint) {
       requestRef.current = {
@@ -203,12 +291,12 @@ export function SafetyEpisodeReviewPanel({
         {[
           {
             title: 'frameInbox.ppeSection',
-            items: findings.filter((f) => f.alertType !== 'RESTRICTED_ZONE_INTRUSION'),
+            items: normalizedFindings.filter(({ finding }) => !isZoneFinding(finding)),
             context: null,
           },
           {
             title: 'frameInbox.areaAccessSection',
-            items: findings.filter((f) => f.alertType === 'RESTRICTED_ZONE_INTRUSION'),
+            items: normalizedFindings.filter(({ finding }) => isZoneFinding(finding)),
             context: areaAccess,
           },
         ].map(
@@ -222,7 +310,8 @@ export function SafetyEpisodeReviewPanel({
                     aria-label={tSafety(title)}
                     className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white px-3"
                   >
-                    {items.map((finding) => {
+                    {items.map((entry) => {
+                      const { finding } = entry;
                       const label = labelFor(finding);
                       const resolved = finding.status === 'CLOSED' && finding.incidentId === null;
                       const linkedIncident = finding.incidentId
@@ -230,25 +319,28 @@ export function SafetyEpisodeReviewPanel({
                         : null;
                       return (
                         <li
-                          key={finding.alertId}
+                          key={entry.key}
                           className="flex flex-wrap items-center gap-2 py-2 text-sm"
                         >
-                          {canSelect(finding) && (
+                          {entry.selectable && (
                             <input
                               type="checkbox"
                               aria-label={tSafety('caseReview.select', {
                                 label,
                               })}
                               disabled={!!draft || busy}
-                              checked={selectedIds.includes(finding.alertId)}
+                              checked={
+                                draftKeySet
+                                  ? draftKeySet.has(entry.key)
+                                  : selectedKeySet.has(entry.key)
+                              }
                               className="h-4 w-4 accent-teal-800"
                               onChange={(event) => {
                                 const checked = event.currentTarget.checked;
-                                const id = finding.alertId.toLowerCase();
                                 setExcludedIds((previous) => {
                                   const next = new Set(previous);
-                                  if (checked) next.delete(id);
-                                  else next.add(id);
+                                  if (checked) next.delete(entry.key);
+                                  else next.add(entry.key);
                                   return next;
                                 });
                               }}
@@ -285,6 +377,16 @@ export function SafetyEpisodeReviewPanel({
           }
         >
           {tSafety('caseReview.' + message)}
+        </p>
+      )}
+      {!draft && hasUnavailableLinkStatus && (
+        <p role="status" className="text-sm text-amber-900">
+          {tSafety('unifiedInbox.reasonLinkUnavailable')}
+        </p>
+      )}
+      {!draft && hasIncompleteFindingData && !showingMissingRevision && (
+        <p role="status" className="text-sm text-amber-900">
+          {tSafety('caseReview.missingRevision')}
         </p>
       )}
       {!draft && available.length > 0 && (
@@ -325,7 +427,7 @@ export function SafetyEpisodeReviewPanel({
             <Link
               to={incidentHref}
               state={
-                suggestedWorkerId && selected.some((f) => f.alertType === 'PPE_VIOLATION')
+                suggestedWorkerId && selected.some(isPpeFinding)
                   ? { incidentHref, suggestedWorkerId }
                   : undefined
               }
@@ -348,19 +450,13 @@ export function SafetyEpisodeReviewPanel({
                 <select
                   required
                   className="mt-1 w-full rounded-lg border border-slate-300 p-2"
-                  value={outcome}
+                  value={activeOutcome}
                   onChange={(e) => setOutcome(e.target.value)}
                 >
                   <option value="">{tSafety('caseReview.choose')}</option>
                   <option value="reminded">{tSafety('caseReview.reminded')}</option>
-                  {selected.every(
-                    (f) =>
-                      f.alertType === 'PPE_VIOLATION' ||
-                      (!f.alertType && canonicalSubtype(f.candidateSubtype).startsWith('PPE_')),
-                  ) && <option value="ppe">{tSafety('caseReview.ppe')}</option>}
-                  {selected.every((f) => f.alertType === 'RESTRICTED_ZONE_INTRUSION') && (
-                    <option value="zone">{tSafety('caseReview.zone')}</option>
-                  )}
+                  {allowPpeOutcome && <option value="ppe">{tSafety('caseReview.ppe')}</option>}
+                  {allowZoneOutcome && <option value="zone">{tSafety('caseReview.zone')}</option>}
                   <option value="other">{tSafety('caseReview.other')}</option>
                 </select>
               </label>
