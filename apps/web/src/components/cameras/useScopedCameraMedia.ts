@@ -770,7 +770,7 @@ export function useScopedCameraMedia({
     } | null = null;
     let matchedSessionId: string | null = null;
     let recoverySequenceFloor: bigint | null = null;
-    let deferredEmpty: bigint | undefined;
+    let deferredEmpty: { sequence: bigint; deadline: number } | undefined;
     let releaseTimer: ReturnType<typeof setTimeout> | undefined;
     const cancelRelease = () => {
       deferredEmpty = undefined;
@@ -951,11 +951,17 @@ export function useScopedCameraMedia({
       // raw callbacks must never extend the deadline or count as new misses.
       const held = lastMatched;
       const nextOverlay = exactMatch?.presentation.overlayMetadata;
-      const graceDeadline = (held?.matchedAt ?? -Infinity) + SINGLE_EMPTY_GRACE_MS;
+      // Allow one capture interval plus jitter at 10 Hz, without restarting
+      // the hold on repeated callbacks for the same empty frame.
+      const graceDeadline = deferredEmpty?.deadline ?? Math.min(
+        (held?.matchedAt ?? -Infinity) + 260,
+        currentTime + 120,
+      );
       const deferEmpty =
         livePlayback &&
         held?.sessionId === expectedSessionId &&
         held.overlayStage === 'TRACKED_ANALYSIS' &&
+        (deferredEmpty !== undefined || currentTime - (held.matchedAt ?? -Infinity) <= SINGLE_EMPTY_GRACE_MS) &&
         currentTime < graceDeadline &&
         recoverySequenceFloor === null &&
         bridgeSequence === undefined &&
@@ -967,11 +973,11 @@ export function useScopedCameraMedia({
         !nextOverlay.zoneDetections.length &&
         exactMatch.capturedMs >= held.capturedMs &&
         exactMatch.capturedMs - held.capturedMs <= SINGLE_EMPTY_GRACE_MS &&
-        (deferredEmpty === undefined || exactMatch.sequence === deferredEmpty);
+        (deferredEmpty === undefined || exactMatch.sequence === deferredEmpty.sequence);
       if (!exactMatch || deferEmpty) {
         if (deferEmpty && exactMatch && deferredEmpty === undefined) {
           cancelRelease();
-          deferredEmpty = exactMatch.sequence;
+          deferredEmpty = { sequence: exactMatch.sequence, deadline: graceDeadline };
         }
         const deadline =
           deferredEmpty !== undefined

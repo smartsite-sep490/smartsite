@@ -1315,7 +1315,7 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       expect(h.hook.result.current.matchedPresentation).toBeNull();
     },
   );
-  it.each(['recover', 'timeout', 'second empty', 'zone'] as const)(
+  it.each(['recover', 'timeout', 'second empty', 'zone', 'tenHz'] as const)(
     'keeps an exact video pair across an isolated empty sample then handles %s',
     async (outcome) => {
       const h = createHarness('cam-1', 'tok-1', 2, true);
@@ -1346,17 +1346,18 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       const pair = () => forLivePlayback(h.hook.result.current).matchedPresentation;
       await show('1', true);
       expect(pair()?.frame.sequenceNumber).toBe('1');
-      act(() => h.advanceClock(60));
+      act(() => h.advanceClock(outcome === 'tenHz' ? 100 : 60));
       await show('2', false);
       expect(pair()?.frame.sequenceNumber).toBe('1');
       expect(pair()?.overlayMetadata.sequenceNumber).toBe('1');
-      act(() => h.advanceClock(50));
-      if (outcome !== 'timeout') await show('3', outcome === 'recover' || zone);
+      act(() => h.advanceClock(outcome === 'tenHz' ? 100 : 50));
+      if (outcome === 'tenHz') expect(pair()?.frame.sequenceNumber).toBe('1');
+      if (outcome !== 'timeout') await show('3', outcome === 'recover' || outcome === 'tenHz' || zone);
       if (outcome === 'second empty') expect(pair()?.frame.sequenceNumber).toBe('3');
       act(() => h.advanceClock(100));
       expect(pair()?.frame.sequenceNumber).toBe(outcome === 'timeout' ? '2' : '3');
       expect(pair()?.overlayMetadata[zone ? 'zoneDetections' : 'detections']).toHaveLength(
-        outcome === 'recover' || zone ? 1 : 0,
+        outcome === 'recover' || outcome === 'tenHz' || zone ? 1 : 0,
       );
     },
   );
