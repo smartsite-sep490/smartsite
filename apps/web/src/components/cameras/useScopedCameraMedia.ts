@@ -12,6 +12,7 @@ import {
   MAX_EXACT_LIVE_BUFFER_MS,
   MAX_TRACKED_PERSON_BUFFER_MS,
   parseNonNegativeSequence,
+  zonePolygonsRevisionSignature,
 } from './liveOverlayAlignment';
 import {
   findNewestExactMatchedPresentation,
@@ -33,6 +34,7 @@ const LIVE_PERSON_FRAME_LIMIT = 19;
 const EMPTY_OVERLAY_CANDIDATES: readonly CameraOverlayMetadataFrame[] = [];
 const MAX_PLAYOUT_DELAY_MS = 750;
 const EMPTY_SCENE_DELAY_MS = 450;
+const SINGLE_EMPTY_GRACE_MS = 160;
 // Three missed capture intervals at 15 fps indicate opening congestion.
 const STARTUP_TRANSIT_GROWTH_MS = 200;
 const REJOIN_COOLDOWN_MS = 3000;
@@ -762,12 +764,16 @@ export function useScopedCameraMedia({
       sessionId: string;
       sequence: bigint;
       matchedAt?: number;
+      geometry: string;
+      anchor: CameraPresentationOverlay['zoneAnchor'];
       overlayStage?: CameraPresentationOverlay['overlayStage'];
     } | null = null;
     let matchedSessionId: string | null = null;
     let recoverySequenceFloor: bigint | null = null;
+    let deferredEmpty: { sequence: bigint; deadline: number } | undefined;
     let releaseTimer: ReturnType<typeof setTimeout> | undefined;
     const cancelRelease = () => {
+      deferredEmpty = undefined;
       clearTimeout(releaseTimer);
       releaseTimer = undefined;
     };
@@ -940,44 +946,75 @@ export function useScopedCameraMedia({
           previousMatched: lastMatched,
         },
       );
-      if (!exactMatch) {
-        // A complete preliminary pair can be waiting when the stream goes
-        // quiet. Re-evaluate the current rings once, never paint a saved pair.
-        const held = lastMatched;
+      // Debounce one missed detection by holding the original image and boxes
+      // together. A second empty sequence is evidence of departure. Repeated
+      // raw callbacks must never extend the deadline or count as new misses.
+      const held = lastMatched;
+      const nextOverlay = exactMatch?.presentation.overlayMetadata;
+      // Allow one capture interval plus jitter at 10 Hz, without restarting
+      // the hold on repeated callbacks for the same empty frame.
+      const graceDeadline = deferredEmpty?.deadline ?? Math.min(
+        (held?.matchedAt ?? -Infinity) + 260,
+        currentTime + 120,
+      );
+      const deferEmpty =
+        livePlayback &&
+        held?.sessionId === expectedSessionId &&
+        held.overlayStage === 'TRACKED_ANALYSIS' &&
+        (deferredEmpty !== undefined || currentTime - (held.matchedAt ?? -Infinity) <= SINGLE_EMPTY_GRACE_MS) &&
+        currentTime < graceDeadline &&
+        recoverySequenceFloor === null &&
+        bridgeSequence === undefined &&
+        exactMatch &&
+        nextOverlay?.overlayStage === 'TRACKED_ANALYSIS' &&
+        nextOverlay.zoneAnchor === held.anchor &&
+        zonePolygonsRevisionSignature(nextOverlay.zonePolygons) === held.geometry &&
+        !nextOverlay.detections.length &&
+        !nextOverlay.zoneDetections.length &&
+        exactMatch.capturedMs >= held.capturedMs &&
+        exactMatch.capturedMs - held.capturedMs <= SINGLE_EMPTY_GRACE_MS &&
+        (deferredEmpty === undefined || exactMatch.sequence === deferredEmpty.sequence);
+      if (!exactMatch || deferEmpty) {
+        if (deferEmpty && exactMatch && deferredEmpty === undefined) {
+          cancelRelease();
+          deferredEmpty = { sequence: exactMatch.sequence, deadline: graceDeadline };
+        }
+        const deadline =
+          deferredEmpty !== undefined
+            ? graceDeadline
+            : (held?.matchedAt ?? -Infinity) + TRACKED_HOLD_MS;
         if (
           releaseTimer === undefined &&
           held?.sessionId === expectedSessionId &&
           held.overlayStage === 'TRACKED_ANALYSIS' &&
           held.matchedAt !== undefined &&
-          currentTime < held.matchedAt + TRACKED_HOLD_MS &&
-          retainedOverlayCandidates.some(
-            (candidate) =>
-              candidate.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW' &&
-              candidate.sessionId === expectedSessionId &&
-              BigInt(candidate.sequenceNumber) > held.sequence,
-          )
+          currentTime < deadline &&
+          (deferredEmpty !== undefined ||
+            retainedOverlayCandidates.some(
+              (candidate) =>
+                candidate.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW' &&
+                candidate.sessionId === expectedSessionId &&
+                BigInt(candidate.sequenceNumber) > held.sequence,
+            ))
         ) {
-          releaseTimer = setTimeout(
-            () => {
-              releaseTimer = undefined;
-              if (
-                generationRef.current !== streamGeneration ||
-                controller.signal.aborted ||
-                lastMatched !== held ||
-                committedSessionId !== expectedSessionId ||
-                receivedSessionId !== expectedSessionId
-              )
-                return;
-              const next = resolveExactMatchForSession(expectedSessionId, now ? now() : Date.now());
-              if (!next) return;
-              setCommittedState((prev) =>
-                prev.scopeKey === currentScopeKey && prev.frame?.sessionId === expectedSessionId
-                  ? { ...prev, matchedPresentation: next, hasMatchedPresentation: true }
-                  : prev,
-              );
-            },
-            held.matchedAt + TRACKED_HOLD_MS - currentTime,
-          );
+          releaseTimer = setTimeout(() => {
+            releaseTimer = undefined;
+            if (
+              generationRef.current !== streamGeneration ||
+              controller.signal.aborted ||
+              lastMatched !== held ||
+              committedSessionId !== expectedSessionId ||
+              receivedSessionId !== expectedSessionId
+            )
+              return;
+            const next = resolveExactMatchForSession(expectedSessionId, now ? now() : Date.now());
+            if (!next) return;
+            setCommittedState((prev) =>
+              prev.scopeKey === currentScopeKey && prev.frame?.sessionId === expectedSessionId
+                ? { ...prev, matchedPresentation: next, hasMatchedPresentation: true }
+                : prev,
+            );
+          }, deadline - currentTime);
         }
         return undefined;
       }
@@ -1071,6 +1108,8 @@ export function useScopedCameraMedia({
       lastMatched = {
         livePairBudgetMs,
         capturedMs: exactMatch.capturedMs,
+        geometry: zonePolygonsRevisionSignature(exactMatch.presentation.overlayMetadata.zonePolygons),
+        anchor: exactMatch.presentation.overlayMetadata.zoneAnchor,
         matchedAt: hasPerson ? currentTime : undefined,
         sessionId: exactMatch.presentation.frame.sessionId,
         sequence: exactMatch.sequence,
