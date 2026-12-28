@@ -87,8 +87,17 @@ export class LiveFaceOverlay {
     return { ...this.stats };
   }
 
-  private pending = false;
+  private pending?: { id: number; track: Track; controller: AbortController };
+
   private nextSample = 0;
+  private followUp?: Track;
+
+  private clearTracks() {
+    this.tracks.clear();
+    this.followUp = undefined;
+    this.pending?.controller.abort();
+  }
+
   constructor(
     private readonly matcher: Matcher,
     private readonly siteId: string,
@@ -99,7 +108,7 @@ export class LiveFaceOverlay {
       'abort',
       () => {
         this.frames.clear();
-        this.tracks.clear();
+        this.clearTracks();
         this.lastAnalysis = '';
       },
       { once: true },
@@ -119,7 +128,7 @@ export class LiveFaceOverlay {
       if (this.session !== key) {
         this.session = key;
         this.frames.clear();
-        this.tracks.clear();
+        this.clearTracks();
         this.lastAnalysis = '';
         this.sequence = -1n;
         this.lastAt = 0;
@@ -169,14 +178,14 @@ export class LiveFaceOverlay {
       at - now > 1000
     ) {
       this.stats.rejectedPairs++;
-      this.tracks.clear();
+      this.clearTracks();
       return original;
     }
     // A one-Hz webcam would reset on every frame at the ordinary 900 ms cutoff.
     // Only bridge one consecutive sample of a stable, isolated person.
     const gap = at - this.lastAt;
     const slow = gap > 900;
-    if (slow && (gap > 1100 || seq !== this.sequence + 1n)) this.tracks.clear();
+    if (slow && (gap > 1100 || seq !== this.sequence + 1n)) this.clearTracks();
     this.sequence = seq;
     this.lastAnalysis = original.length <= 32_768 ? original : '';
     this.lastAt = at;
@@ -221,24 +230,38 @@ export class LiveFaceOverlay {
       current.set(id, track);
     }
     this.tracks = current;
+    if (this.followUp && ![...current.values()].includes(this.followUp)) this.followUp = undefined;
+    // A recycled numeric ID cannot inherit the old crop. Cancel obsolete work,
+    // keeping the concurrency slot until the matcher actually settles.
+    if (this.pending && current.get(this.pending.id) !== this.pending.track) {
+      this.pending.controller.abort();
+    }
     if (current.size) this.stats.eligibleFrames++;
     if (!this.pending && now >= this.nextSample) {
-      const entry = [...current]
+      const eligible = [...current]
         .filter(
           ([, t]) =>
             area(t.box) > 0 &&
             (t.box.x2 - t.box.x1) * frame.width >= 60 &&
             (t.box.y2 - t.box.y1) * frame.height >= 90,
         )
-        .sort((a, b) => a[1].sampled - b[1].sampled)[0];
+        .sort((a, b) => a[1].sampled - b[1].sampled);
+      // A first HIGH needs a second independent capture before it expires.
+      // Permit just one consecutive retry, then return to oldest-first order.
+      const followUp = eligible.find(([, t]) =>
+        t === this.followUp && t.evidence && !t.evidence.ready,
+      );
+      const entry = followUp ?? eligible[0];
       if (entry && inFlight >= 4) this.stats.capacitySkips++;
       if (entry && inFlight < 4) {
-        this.pending = true;
+        const controller = new AbortController();
+        this.pending = { id: entry[0], track: entry[1], controller };
         inFlight++;
+        this.followUp = followUp ? undefined : entry[1];
         this.nextSample = now + 600;
         entry[1].sampled = now;
-        void this.sample(frame, entry[0], entry[1]).finally(() => {
-          this.pending = false;
+        void this.sample(frame, entry[0], entry[1], controller.signal).finally(() => {
+          this.pending = undefined;
           inFlight--;
         });
       }
@@ -266,14 +289,14 @@ export class LiveFaceOverlay {
     return text;
   }
 
-  private async sample(frame: CameraMediaFrame, id: number, track: Track) {
+  private async sample(frame: CameraMediaFrame, id: number, track: Track, active: AbortSignal) {
     const expires = Date.parse(frame.capturedAt) + FACE_LIFETIME_MS;
     const remaining = expires - this.now();
     if (remaining <= 0) return;
     // Only compare against evidence still fresh when this exact pair was sampled.
     // Its label may expire while Face runs. Never extend it on the video.
     const previous = track.evidence;
-    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(Math.min(2850, remaining))]);
+    const signal = AbortSignal.any([active, AbortSignal.timeout(Math.min(2850, remaining))]);
     try {
       const jpeg = await crop(frame, track.box);
       if (!jpeg || signal.aborted || this.tracks.get(id) !== track) {
@@ -285,8 +308,11 @@ export class LiveFaceOverlay {
         siteId: this.siteId,
         jpeg,
         signal,
-        onMiss: (reason) => { this.stats[reason]++; },
+        onMiss: (reason) => {
+          if (!active.aborted) this.stats[reason]++;
+        },
       });
+      if (active.aborted) return;
       if (!match) this.stats.noCandidate++;
       const matchedAt = this.now();
       if (
@@ -330,7 +356,7 @@ export class LiveFaceOverlay {
       }
       track.evidence = { match, expires, matchedAt, ready: !!agree };
     } catch {
-      this.stats.errors++;
+      if (!active.aborted) this.stats.errors++;
       delete track.evidence;
     }
   }

@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "cabb4c93548d757874e3f2a19a928ba5b7c98ae3",
+  "releaseCommit": "7b59daf3f8f7b80dd7cec98e0b4c199f683b6e61",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -1739,7 +1739,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/safety-face-candidate.reader.ts",
-      "sha256": "0e53934df8f20f5e60cdfc1054c21d0c887c72f1812ff6dd81f10bea22d8986d"
+      "sha256": "1bb5c44a897238d0df7dd8da7d040c1f2d5097c99c5c8918100018d989b80c5d"
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-media-preparation.ts",
@@ -1775,11 +1775,11 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/live-face-matcher.ts",
-      "sha256": "3b88fd9d5244ee321d482cf914e08dc030a665e0030e3d35f447ab9ec2b324dc"
+      "sha256": "78ace45895fb86a3b4f5814046dd2829360529365176f307f97cd8a93a084610"
     },
     {
       "path": "apps/backend/src/modules/cameras/live-face-overlay.ts",
-      "sha256": "5db43ae91ad8adfe04f4351a70cc8ffdc0f5cf20e877d706fb7706a4c3229ba8"
+      "sha256": "777d0461fd6c43ff9f77add49fe38b647e8d8a065e7755edf71b3b12aafbe1dc"
     }
   ],
   "runtimeFiles": [
@@ -2981,7 +2981,7 @@
     },
     {
       "path": "modules/workforce/safety-face-candidate.reader.js",
-      "sha256": "f9614d4d776012a4453dd9b5b9f2baf0e7df57ba36fede366a48f4fca978c52f"
+      "sha256": "70203e1166cccca8575fcaf71ce6a192356e9b019fa597792aac633992367eec"
     },
     {
       "path": "modules/safety/assessments/mf06-media-preparation.js",
@@ -3009,11 +3009,11 @@
     },
     {
       "path": "modules/cameras/live-face-matcher.js",
-      "sha256": "80dceb29d52c423237a952ba606bceaf405388f9a879469ef35d9739859d6645"
+      "sha256": "d777f55157aae33485504dc02e95e21b813bc486d8fac44d3ee84b5d97ac9c9b"
     },
     {
       "path": "modules/cameras/live-face-overlay.js",
-      "sha256": "de5f8e42809398c86f132fd2b0a733cb9d66452c3520750049fe93203cefebac"
+      "sha256": "96d39f433977225fa2ba6d78e24e8519b07b877a3ace5d510c97b45e0db36646"
     }
   ],
   "writerReview": {
@@ -5093,8 +5093,8 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "cabb4c93548d757874e3f2a19a928ba5b7c98ae3",
-      "reviewer": "Safety proposal only. Add on-site resolution and pending handover review types to Safety contracts; no change to identity scope or authorization. Independent Linux build, human approval and epoch transition pending.",
+      "sourceCommit": "7b59daf3f8f7b80dd7cec98e0b4c199f683b6e61",
+      "reviewer": "M6 proposal only. Cancel lost live crops and batch read-only settings; no change to identity scope or authorization. Independent Linux build, human approval and epoch transition pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
@@ -6508,6 +6508,16 @@
     "priorSafetyAlertResolutionBaseline": {
       "sourceCommit": "41d0e8d140b41823a9a32c555111d393ce35baf5",
       "reviewer": "M3 proposal only. Limit JPEG recovery to adjacent capture times; no change to identity scope or authorization. Independent Linux build, human approval and epoch transition pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "priorLiveCancelBaseline": {
+      "sourceCommit": "cabb4c93548d757874e3f2a19a928ba5b7c98ae3",
+      "reviewer": "Safety proposal only. Add on-site resolution and pending handover review types to Safety contracts; no change to identity scope or authorization. Independent Linux build, human approval and epoch transition pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { snapshotMf06Json } from '../safety/assessments/mf06-json-snapshot.js';
 import type { SafetyFaceCandidateTemplate } from '../safety/assessments/safety-identity-resolver.port.js';
 import {
+  SAFETY_FACE_LIVE_CONSENT_VERSION,
   getSafetyFaceTables,
   isSafetyFacePurpose,
   isValidSafetyConsentVersion,
@@ -81,10 +82,13 @@ export class SafetyFaceCandidateReader {
       return await this.db.transaction('REPEATABLE READ', async (manager) => {
         if (signal.aborted) return unavailable('ABORTED');
 
-        await manager.query('SET TRANSACTION READ ONLY');
-        if (signal.aborted) return unavailable('ABORTED');
-
-        await manager.query("SET LOCAL statement_timeout = '1500ms'");
+        if (purpose === 'SAFETY_MF05' && requiredConsentVersion === SAFETY_FACE_LIVE_CONSENT_VERSION) {
+          await manager.query("SET TRANSACTION READ ONLY; SET LOCAL statement_timeout = '1500ms'");
+        } else {
+          await manager.query('SET TRANSACTION READ ONLY');
+          if (signal.aborted) return unavailable('ABORTED');
+          await manager.query("SET LOCAL statement_timeout = '1500ms'");
+        }
         if (signal.aborted) return unavailable('ABORTED');
 
         const rows: unknown = await manager.query(

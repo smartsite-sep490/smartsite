@@ -438,3 +438,13 @@ test('4. maps query or transaction errors to READ_UNAVAILABLE without leaking te
   );
   assert.deepEqual(abortedMidRead, { status: 'UNAVAILABLE', reason: 'ABORTED' });
 });
+
+test('live overlay sets read-only and timeout in one trip before reading candidates', async () => {
+  const { db, queries } = makeFakeDb();
+  const result = await new SafetyFaceCandidateReader(db).readForSafety(
+    SITE_ID, MODEL_VERSION, new AbortController().signal, 'SAFETY_MF05', 'mf05-live-v1',
+  );
+  assert.equal(result.status, 'AVAILABLE');
+  assert.equal(queries.length, 2);
+  assert.equal(queries[0]?.sql, "SET TRANSACTION READ ONLY; SET LOCAL statement_timeout = '1500ms'");
+});

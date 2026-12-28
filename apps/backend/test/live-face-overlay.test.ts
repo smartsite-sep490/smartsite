@@ -34,11 +34,13 @@ async function fixture() {
   const config = { result: Promise.resolve<LiveFaceMatch | null>(match), valid: true, calls: 0 };
   let done: () => void = () => {};
   let observed: Promise<void>;
+  let observedSignal: AbortSignal | undefined;
   const overlay = new LiveFaceOverlay(
     {
       async match(input) {
         assert.equal(input.siteId, 'site');
         assert.equal((await sharp(input.jpeg).metadata()).width, 256);
+        observedSignal = input.signal;
         config.calls++;
         const found = await config.result;
         setImmediate(done);
@@ -134,6 +136,7 @@ async function fixture() {
     controller,
     wait: () => observed,
     now: () => now,
+    lastSignal: () => observedSignal,
     stats: () => overlay.summary(),
   };
 }
@@ -192,11 +195,16 @@ test(
     f.frame();
     while (!f.config.calls) await new Promise((resolve) => setTimeout(resolve, 5));
     f.frame([]);
+    assert.equal(f.lastSignal()?.aborted, true);
+    assert.equal(f.controller.signal.aborted, false);
     release(match);
     await f.wait();
     f.frame();
     await f.wait();
     assert.equal(f.frame(undefined, 's', 100), undefined);
+    assert.equal(f.frame(), undefined);
+    await f.wait();
+    assert.equal(f.frame(undefined, 's', 100)?.displayName, match.displayName);
     f.controller.abort();
   },
 );
@@ -333,6 +341,29 @@ test(
     }
   },
 );
+
+test('two separate people: confirm the first HIGH promptly, then sample the waiting track', { timeout: 5000 }, async () => {
+  const f = await fixture();
+  const people = [
+    { ...person, boundingBox: { ...person.boundingBox, x1: 0, x2: 0.4 } },
+    { ...person, trackId: 8, boundingBox: { ...person.boundingBox, x1: 0.6, x2: 1 } },
+  ];
+  try {
+    assert.equal(f.frame(people), undefined);
+    await f.wait();
+    assert.equal(f.frame(people), undefined);
+    await f.wait();
+    f.config.result = Promise.resolve(null);
+    const shown = f.frame(people);
+    await f.wait();
+    assert.equal(shown?.displayName, match.displayName);
+    // The third sample was for the other person. Its miss must not erase the first.
+    assert.equal(f.frame(people, 's', 100)?.displayName, match.displayName);
+    assert.equal(f.config.calls, 3);
+  } finally {
+    f.controller.abort();
+  }
+});
 
 test(
   'one isolated continuous 1 Hz webcam track can show two fresh HIGH matches',
