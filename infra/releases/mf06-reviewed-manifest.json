@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "c3bde4be178fa1117a537ee9529276d2f9a3c96a",
+  "releaseCommit": "7b59daf3f8f7b80dd7cec98e0b4c199f683b6e61",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -1779,7 +1779,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/live-face-overlay.ts",
-      "sha256": "c02bd282caaaae03d1884115e998b457332a3240e240d1e3efad8cde8f95130c"
+      "sha256": "777d0461fd6c43ff9f77add49fe38b647e8d8a065e7755edf71b3b12aafbe1dc"
     }
   ],
   "runtimeFiles": [
@@ -3013,7 +3013,7 @@
     },
     {
       "path": "modules/cameras/live-face-overlay.js",
-      "sha256": "23775a1d483d368b396c4a849669bb0e2eadafb496f3f5c11732aaaea13d9716"
+      "sha256": "96d39f433977225fa2ba6d78e24e8519b07b877a3ace5d510c97b45e0db36646"
     }
   ],
   "writerReview": {
@@ -5093,7 +5093,7 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "c3bde4be178fa1117a537ee9529276d2f9a3c96a",
+      "sourceCommit": "7b59daf3f8f7b80dd7cec98e0b4c199f683b6e61",
       "reviewer": "M6 proposal only. Cancel lost live crops and batch read-only settings; no change to identity scope or authorization. Independent Linux build, human approval and epoch transition pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
