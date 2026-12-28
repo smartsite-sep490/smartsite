@@ -146,8 +146,7 @@ export class LiveFaceMatcher {
     try {
       return await this.db.transaction('REPEATABLE READ', async (manager) => {
         if (signal.aborted) return null;
-        await manager.query('SET TRANSACTION READ ONLY');
-        await manager.query("SET LOCAL statement_timeout = '650ms'");
+        await manager.query("SET TRANSACTION READ ONLY; SET LOCAL statement_timeout = '650ms'");
         if (signal.aborted) return null;
         const profile = await this.profiles.findCurrentForSafety(
           manager,

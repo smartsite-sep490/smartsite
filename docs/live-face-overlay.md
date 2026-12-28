@@ -20,7 +20,10 @@ before ready can retry once without the extension, still authenticated.
 ## Limits and checks
 
 The gateway samples a single isolated track per socket at most every 600 ms,
-with four concurrent jobs per process and no backlog. A matching JPEG and
+with four concurrent jobs per process and no backlog. If a track disappears,
+becomes ambiguous or changes session, the gateway cancels its pending request.
+The slot remains occupied until that request settles. Even a reused track ID
+must collect two fresh matches after loss. A matching JPEG and
 normalized rectangle must be available. A minimum 60 x 90 person crop does not
 guarantee usable facial detail. No matching candidates, more than 32 eligible
 profiles, ambiguous matches, stale tracks or service errors withhold names.

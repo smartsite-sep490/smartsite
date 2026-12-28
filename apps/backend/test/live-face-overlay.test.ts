@@ -34,11 +34,13 @@ async function fixture() {
   const config = { result: Promise.resolve<LiveFaceMatch | null>(match), valid: true, calls: 0 };
   let done: () => void = () => {};
   let observed: Promise<void>;
+  let observedSignal: AbortSignal | undefined;
   const overlay = new LiveFaceOverlay(
     {
       async match(input) {
         assert.equal(input.siteId, 'site');
         assert.equal((await sharp(input.jpeg).metadata()).width, 256);
+        observedSignal = input.signal;
         config.calls++;
         const found = await config.result;
         setImmediate(done);
@@ -134,6 +136,7 @@ async function fixture() {
     controller,
     wait: () => observed,
     now: () => now,
+    lastSignal: () => observedSignal,
     stats: () => overlay.summary(),
   };
 }
@@ -192,11 +195,16 @@ test(
     f.frame();
     while (!f.config.calls) await new Promise((resolve) => setTimeout(resolve, 5));
     f.frame([]);
+    assert.equal(f.lastSignal()?.aborted, true);
+    assert.equal(f.controller.signal.aborted, false);
     release(match);
     await f.wait();
     f.frame();
     await f.wait();
     assert.equal(f.frame(undefined, 's', 100), undefined);
+    assert.equal(f.frame(), undefined);
+    await f.wait();
+    assert.equal(f.frame(undefined, 's', 100)?.displayName, match.displayName);
     f.controller.abort();
   },
 );

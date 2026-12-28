@@ -27,8 +27,7 @@ function setup(t: TestContext) {
         },
       });
       assert.deepEqual(queries, [
-        'SET TRANSACTION READ ONLY',
-        "SET LOCAL statement_timeout = '650ms'",
+        "SET TRANSACTION READ ONLY; SET LOCAL statement_timeout = '650ms'",
       ]);
       return result;
     },

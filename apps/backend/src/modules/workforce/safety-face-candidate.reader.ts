@@ -81,10 +81,13 @@ export class SafetyFaceCandidateReader {
       return await this.db.transaction('REPEATABLE READ', async (manager) => {
         if (signal.aborted) return unavailable('ABORTED');
 
-        await manager.query('SET TRANSACTION READ ONLY');
-        if (signal.aborted) return unavailable('ABORTED');
-
-        await manager.query("SET LOCAL statement_timeout = '1500ms'");
+        if (purpose === 'SAFETY_MF05') {
+          await manager.query("SET TRANSACTION READ ONLY; SET LOCAL statement_timeout = '1500ms'");
+        } else {
+          await manager.query('SET TRANSACTION READ ONLY');
+          if (signal.aborted) return unavailable('ABORTED');
+          await manager.query("SET LOCAL statement_timeout = '1500ms'");
+        }
         if (signal.aborted) return unavailable('ABORTED');
 
         const rows: unknown = await manager.query(
