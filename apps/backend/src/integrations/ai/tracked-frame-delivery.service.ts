@@ -1,10 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import {
   parseTrackedPartDeliveryResponse,
   type TrackedPartDeliveryResponse,
 } from '@smartsite/contracts';
-import { isTransientDatabaseFailure } from '../../common/database-errors.js';
+import { databaseErrorCode, isTransientDatabaseFailure } from '../../common/database-errors.js';
 import { missing } from '../../common/configuration/commands.js';
 import { PublicHttpException } from '../../common/http/public-http-exception.js';
 import { TrackedFrameAdmission } from './tracked-frame-admission.js';
@@ -42,6 +42,8 @@ function mapFrameOutcome(outcome: AdmissionOutcome): unknown {
  */
 @Injectable()
 export class TrackedFrameDeliveryService {
+  private readonly logger = new Logger(TrackedFrameDeliveryService.name);
+
   constructor(
     private readonly source: DataSource,
     private readonly store: TrackedFramePrototypeStore,
@@ -55,13 +57,35 @@ export class TrackedFrameDeliveryService {
     secret: string,
   ): Promise<TrackedPartDeliveryResponse> {
     if (!this.recovery.isRequestDriven) missing();
+    const started = performance.now();
+    let retried = false;
+    let phase = 'store';
+    // Retry only a rolled-back transaction. Never repeat a completed stage,
+    // a cancelled query, recovery side effects or an ambiguous connection loss.
+    const transaction = async <T>(run: () => Promise<T>): Promise<T> => {
+      try {
+        return await run();
+      } catch (error) {
+        const code = databaseErrorCode(error);
+        if (
+          error instanceof PublicHttpException ||
+          retried ||
+          performance.now() - started >= 500 ||
+          !(code === '40001' || code === '40P01' || code === '55P03')
+        ) throw error;
+        retried = true;
+        return run();
+      }
+    };
     try {
-      const { receipt } = await this.store.store(this.source, event, context, secret);
-      const { key, outcome } = await this.admission.processStoredReceipt(
-        this.source,
-        receipt,
-        secret,
+      const { receipt } = await transaction(() =>
+        this.store.store(this.source, event, context, secret),
       );
+      phase = 'admission';
+      const { key, outcome } = await transaction(() =>
+        this.admission.processStoredReceipt(this.source, receipt, secret),
+      );
+      phase = 'recovery';
 
       let finalOutcome: AdmissionOutcome = outcome;
       if (outcome.kind === 'PENDING_PARTS') {
@@ -82,6 +106,16 @@ export class TrackedFrameDeliveryService {
     } catch (error) {
       if (error instanceof PublicHttpException) throw error;
       if (!isTransientDatabaseFailure(error)) throw error;
+      const code = databaseErrorCode(error);
+      this.logger.warn({
+        event: 'tracked_delivery_database_unavailable',
+        phase,
+        retried,
+        elapsedMs: Math.round(performance.now() - started),
+        reason: code && ['57014', '40001', '40P01', '55P03', '55000'].includes(code)
+          ? code
+          : 'connection',
+      });
       unavailable();
     }
   }
