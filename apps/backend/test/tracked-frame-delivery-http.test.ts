@@ -56,7 +56,7 @@ const VALID_ENVELOPE = {
   },
 };
 
-test('combined tracked-parts/deliver enforces auth, mode gate, auth-bound key, idempotent sealed retry, distinct outcomes, and fail-closed errors', async () => {
+test('combined tracked-parts/deliver enforces auth, mode gate, auth-bound key, idempotent sealed retry, distinct outcomes, and fail-closed errors', async (t) => {
   const calls: string[] = [];
   let storeHandler: (
     db: unknown,
@@ -339,6 +339,54 @@ test('combined tracked-parts/deliver enforces auth, mode gate, auth-bound key, i
     };
     assert.equal((await post()).status, 401);
     assert.deepEqual(calls, ['store', 'processStoredReceipt', 'progressCamera', 'processRequest']);
+
+    // One rolled-back transaction can recover without replaying a committed stage.
+    calls.length = 0;
+    let conflict = true;
+    processStoredHandler = async () => {
+      if (conflict) {
+        conflict = false;
+        throw { driverError: { code: '40001' } };
+      }
+      return { key: AUTH_KEY, outcome: { kind: 'SEALED', result: SEALED_RESULT } };
+    };
+    assert.equal((await post()).status, 200);
+    assert.deepEqual(calls, ['store', 'processStoredReceipt', 'processStoredReceipt']);
+
+    calls.length = 0;
+    let attempts = 0;
+    storeHandler = async () => {
+      if (++attempts === 1) throw { code: '40P01' };
+      return { receipt: RECEIPT, duplicate: true };
+    };
+    processStoredHandler = async () => { throw { code: '55P03' }; };
+    assert.equal((await post()).status, 503);
+    assert.deepEqual(calls, ['store', 'store', 'processStoredReceipt']);
+
+    // No additional wait after a slow failed transaction.
+    calls.length = 0;
+    let clock = 0;
+    const timer = t.mock.method(performance, 'now', () => clock);
+    try {
+      storeHandler = async () => {
+        clock = 500;
+        throw { code: '55P03' };
+      };
+      await assert.rejects(
+        app.get(TrackedFrameDeliveryService).deliver(VALID_ENVELOPE.event, VALID_ENVELOPE.context, SECRET),
+        (err: unknown) => err instanceof PublicHttpException && err.getStatus() === 503,
+      );
+      assert.deepEqual(calls, ['store']);
+    } finally {
+      timer.mock.restore();
+    }
+
+    for (const code of ['57014', 'ECONNRESET', '08006']) {
+      calls.length = 0;
+      storeHandler = async () => { throw { code }; };
+      assert.equal((await post()).status, 503);
+      assert.deepEqual(calls, ['store']);
+    }
 
     // 11. Transient DB contention in Step 1, Step 2, or recovery translates to retryable 503.
     calls.length = 0;
