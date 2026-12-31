@@ -1,4 +1,8 @@
 import { refreshSafetyInbox } from '../safety-episodes/refresh-safety-inbox';
+import {
+  SafetyInboxContext,
+  SafetyInboxScopeContext,
+} from '../safety-episodes/safety-inbox-context';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { localizedError } from '../../i18n/messages';
 import { localizeMessage } from '../../i18n/messages';
@@ -6,7 +10,7 @@ import { localizedLabel } from '../../i18n/labels';
 import { uiLocale } from '../../i18n';
 import { translate as tr } from '../../i18n';
 import { useTranslation } from 'react-i18next';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowClockwise,
@@ -546,6 +550,9 @@ function ObservationIdentitySubjectForm({
   useTranslation();
 
   const queryClient = useQueryClient();
+  const inbox = useContext(SafetyInboxContext);
+  const workspaceScope = useContext(SafetyInboxScopeContext);
+  const inboxScope = inbox?.scope ?? workspaceScope ?? sessionScope;
   const reasonInputId = useId();
   const workerSelectId = useId();
 
@@ -640,7 +647,12 @@ function ObservationIdentitySubjectForm({
       setIsStaleConflict(false);
 
       // The bell and frame list project this decision independently of the editor.
-      void refreshSafetyInbox(queryClient, sessionScope);
+      void refreshSafetyInbox(queryClient, inboxScope);
+
+      // Keep AlertWorkContext in this same session/site synchronized with manual identity changes.
+      void queryClient.invalidateQueries({
+        queryKey: ['safety-workflow', apiUrl, sessionScope, siteId, 'alert-context'],
+      });
 
       // Invalidate context for all alerts sharing the same eventId
       void queryClient.invalidateQueries({
